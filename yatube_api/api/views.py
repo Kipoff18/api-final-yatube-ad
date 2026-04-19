@@ -1,79 +1,60 @@
-from django.contrib.auth import get_user_model
 from django.shortcuts import get_object_or_404
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework.permissions import (
+    IsAuthenticatedOrReadOnly,
+    IsAuthenticated)
+from rest_framework.viewsets import ReadOnlyModelViewSet, ModelViewSet
+from rest_framework import filters, mixins, viewsets
 
-from rest_framework import permissions, viewsets, filters, pagination
-
-from .permissions import IsAuthenticatedUserOrAnonimous
-from .serializers import (
-    CommentSerializer,
-    FollowSerializer,
-    GroupSerializer,
-    PostSerializer,
-)
-from posts.models import (
-    Comment,
-    Follow,
-    Group,
-    Post,
-)
+from .permissions import IsOwnerOrReadOnly
+from .serializers import (PostSerializer, GroupSerializer,
+                          CommentSerializer, FollowSerializer)
+from posts.models import Post, Group
+from rest_framework.pagination import LimitOffsetPagination
 
 
-User = get_user_model()
-
-
-class PostViewSet(viewsets.ModelViewSet):
-    """Viewset-класс для работы с постами."""
-
+class PostViewSet(ModelViewSet):
     queryset = Post.objects.all()
     serializer_class = PostSerializer
-    permission_classes = [
-        IsAuthenticatedUserOrAnonimous,
-        permissions.IsAuthenticatedOrReadOnly,
-    ]
-    pagination_class = pagination.LimitOffsetPagination
+    permission_classes = (IsAuthenticatedOrReadOnly,
+                          IsOwnerOrReadOnly)
+    pagination_class = LimitOffsetPagination
 
     def perform_create(self, serializer):
         serializer.save(author=self.request.user)
 
 
-class CommentViewSet(viewsets.ModelViewSet):
-    """Viewset-класс для работы с комментариями."""
-
-    serializer_class = CommentSerializer
-    permission_classes = [
-        IsAuthenticatedUserOrAnonimous,
-        permissions.IsAuthenticatedOrReadOnly,
-    ]
-
-    def get_queryset(self):
-        post_id = self.kwargs.get("post_id")
-        post = get_object_or_404(Post, id=post_id)
-        return Comment.objects.filter(post=post)
-
-    def perform_create(self, serializer):
-        post_id = self.kwargs.get("post_id")
-        post = get_object_or_404(Post, id=post_id)
-        serializer.save(author=self.request.user, post=post)
-
-
-class GroupViewSet(viewsets.ReadOnlyModelViewSet):
-    """Viewset-класс для работы с группами постов."""
-
+class GroupViewSet(ReadOnlyModelViewSet):
     queryset = Group.objects.all()
     serializer_class = GroupSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
 
 
-class FollowViewSet(viewsets.ModelViewSet):
-    """Viewset-класс для работы с подписками на пользователей."""
+class CommentViewSet(ModelViewSet):
+    serializer_class = CommentSerializer
+    permission_classes = (IsAuthenticatedOrReadOnly,
+                          IsOwnerOrReadOnly,)
 
-    serializer_class = FollowSerializer
-    permission_classes = [permissions.IsAuthenticated]
-    filter_backends = [filters.SearchFilter]
-    search_fields = ["following__username"]
+    def get_post(self):
+        return get_object_or_404(Post, pk=self.kwargs.get('post_id'))
 
     def get_queryset(self):
-        return Follow.objects.filter(user=self.request.user)
+        return self.get_post().comments.all()
+
+    def perform_create(self, serializer):
+        serializer.save(author=self.request.user,
+                        post=self.get_post())
+
+
+class FollowViewSet(mixins.ListModelMixin,
+                    mixins.CreateModelMixin,
+                    viewsets.GenericViewSet):
+    serializer_class = FollowSerializer
+    permission_classes = (IsAuthenticated,)
+    filter_backends = (DjangoFilterBackend, filters.SearchFilter,)
+    search_fields = ('following__username',)
+
+    def get_queryset(self):
+        return self.request.user.follower.all()
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
